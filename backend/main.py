@@ -76,9 +76,9 @@ async def health_check():
         status="healthy",
         version="1.0.0",
         models_loaded={
-            "text_detector": "RoBERTa-base" if model_manager.text_model else "rule-based fallback",
-            "image_detector": "EfficientNet-B0" if model_manager.image_model else "heuristic fallback",
-            "video_detector": "frame-extraction + image detector",
+            "text_detector": "DeBERTa-v3-large" if model_manager.text_model else "rule-based fallback",
+            "image_detector": "ViT (umm-maybe/AI-image-detector)" if model_manager.image_model else "forensic fallback",
+            "video_detector": "frame-extraction + ViT image detector",
         }
     )
 
@@ -103,8 +103,8 @@ async def startup_event():
     # Load ML models
     model_manager.load_models()
     
-    logger.info(f"Text detector status: {'RoBERTa loaded' if model_manager.text_model else 'Rule-based fallback'}")
-    logger.info(f"Image detector status: {'EfficientNet loaded' if model_manager.image_model else 'Heuristic fallback'}")
+    logger.info(f"Text detector status: {'DeBERTa-v3-large loaded' if model_manager.text_model else 'Rule-based fallback'}")
+    logger.info(f"Image detector status: {'ViT (umm-maybe/AI-image-detector) loaded' if model_manager.image_model else 'Forensic fallback'}")
     logger.info("Video detector: Frame extraction + image pipeline")
     logger.info("API docs available at /docs")
     logger.info("=" * 60)

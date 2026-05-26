@@ -3,7 +3,7 @@ import torch
 import torch.nn as nn
 from types import SimpleNamespace
 from transformers import AutoTokenizer, AutoConfig, AutoModel, PreTrainedModel
-from efficientnet_pytorch import EfficientNet
+# EfficientNet import removed — no longer used for image detection
 import logging
 
 logger = logging.getLogger(__name__)
@@ -65,6 +65,8 @@ class ModelManager:
     text_model = None
     text_tokenizer = None
     image_model = None
+    perplexity_model = None
+    perplexity_tokenizer = None
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     def __new__(cls):
@@ -103,23 +105,36 @@ class ModelManager:
             logger.warning("Text detection will use fallback heuristic.")
 
         # Load Image Model
-        # Prioritize environment variable, then the specific pre-trained deepfake detector
-        image_model_path = os.getenv("IMAGE_MODEL_PATH", "prithivMLmods/Deep-Fake-Detector-v2-Model")
+        # Using umm-maybe/AI-image-detector: a ViT model trained specifically to
+        # distinguish AI-generated images (SD, DALL-E, Midjourney) from real photographs.
+        # The old model (prithivMLmods/Deep-Fake-Detector-v2-Model) was a facial deepfake
+        # detector — wrong tool for general AI-image detection.
+        image_model_path = os.getenv("IMAGE_MODEL_PATH", "umm-maybe/AI-image-detector")
         
         try:
             logger.info(f"Loading Image Model: {image_model_path}")
             from transformers import AutoModelForImageClassification, AutoImageProcessor
             self.image_processor = AutoImageProcessor.from_pretrained(image_model_path)
-            self.image_model = AutoModelForImageClassification.from_pretrained(
-                image_model_path,
-                attn_implementation="eager"
-            )
+            self.image_model = AutoModelForImageClassification.from_pretrained(image_model_path)
             self.image_model.to(self.device)
             self.image_model.eval()
             logger.info("Image model loaded successfully.")
         except Exception as e:
             logger.error(f"Error loading image model {image_model_path}: {e}")
             logger.warning("Image detection will use fallback.")
+
+        # Load GPT-2 Model for Perplexity (Phase 4 requirement)
+        try:
+            logger.info("Loading lightweight GPT-2 for Perplexity estimation...")
+            from transformers import AutoModelForCausalLM
+            self.perplexity_tokenizer = AutoTokenizer.from_pretrained("gpt2")
+            self.perplexity_model = AutoModelForCausalLM.from_pretrained("gpt2")
+            self.perplexity_model.to(self.device)
+            self.perplexity_model.eval()
+            logger.info("GPT-2 loaded successfully for Perplexity calculations.")
+        except Exception as e:
+            logger.error(f"Error loading GPT-2: {e}")
+            logger.warning("Perplexity will fall back to calibrated heuristic.")
 
 
         self._initialized = True

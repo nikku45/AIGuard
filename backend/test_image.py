@@ -28,14 +28,17 @@ def test_image_detection():
         print("[!] Error: Image model failed to load.")
         return
 
-    # 2. Prepare test samples
-    # Using the image we just generated
-    image_path = r"C:\Users\NITIN\.gemini\antigravity\brain\7c166e5f-5de9-4773-8315-b32735af513e\test_ai_image_1778822689946.png"
+    ai_image_path = r"c:\Users\NITIN\OneDrive\Desktop\RIT\FYP\datasets\image\train\ai\ai_img_00000.jpg"
+    real_image_path = r"c:\Users\NITIN\OneDrive\Desktop\RIT\FYP\datasets\image\train\real\000000000139.jpg"
     
     samples = [
         {
-            "name": "Generated AI Image",
-            "path": image_path
+            "name": "AI Image (Dataset)",
+            "path": ai_image_path
+        },
+        {
+            "name": "Real Image (Dataset)",
+            "path": real_image_path
         }
     ]
 

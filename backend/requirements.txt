@@ -17,3 +17,4 @@ requests
 datasets
 shap
 scipy
+scikit-image
