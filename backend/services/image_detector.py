@@ -601,11 +601,24 @@ class ImageDetector:
             'screenshot': 0.25, # screenshots often need forensic emphasis
             'graphic': 0.30,    # strong forensic bias for graphics
         }
-        domain_bias = float(domain_bias_map.get(domain, 0.0))
+        raw_domain_bias = float(domain_bias_map.get(domain, 0.0))
+
+        # Soften domain bias when the neural model is already very confident.
+        # When neural_confidence → 1.0, the effective bias contribution → 0.
+        domain_bias = raw_domain_bias * (1.0 - neural_confidence)
 
         # Delta weight: when neural is uncertain and forensics agree, move up to +0.6 weight
         delta = (1.0 - neural_confidence) * forensic_agreement * 0.6
-        forensic_weight = float(np.clip(base_forensic_weight + domain_bias + delta, 0.05, 0.95))
+
+        # Final forensic weight before clipping
+        forensic_weight = base_forensic_weight + domain_bias + delta
+
+        # Guard-rail: if neural is highly confident, keep forensic weight capped so
+        # fusion cannot override a strong neural prediction.
+        if neural_confidence >= 0.8:
+            forensic_weight = min(forensic_weight, 0.25)
+
+        forensic_weight = float(np.clip(forensic_weight, 0.05, 0.95))
         neural_weight = float(np.clip(1.0 - forensic_weight, 0.05, 0.95))
 
         # If neural model absent, fall back to forensics

@@ -138,8 +138,15 @@ class VideoDetector:
 
             logger.info(f"Video: {total_frames} frames, {fps:.1f} FPS, {duration:.1f}s duration")
 
-            # Calculate frame interval (1 frame per second)
-            frame_interval = max(1, int(fps))
+            # Calculate frame interval with adaptive sampling:
+            # - Short clips (< 10s): sample more densely (up to ~2 FPS)
+            # - Longer clips: default to ~1 FPS but still respect MAX_FRAMES
+            if fps <= 0:
+                frame_interval = 1
+            elif duration <= 10:
+                frame_interval = max(1, int(fps / 2.0))
+            else:
+                frame_interval = max(1, int(fps))
             frames = []
             frame_idx = 0
 
@@ -190,7 +197,15 @@ class VideoDetector:
         total_weight = sum(weights)
         weighted_avg = sum(p * w for p, w in zip(probabilities, weights)) / total_weight
 
-        return weighted_avg
+        # Temporal consistency guard-rail:
+        # Blend the weighted average with a simple majority-vote signal so that
+        # a handful of spiky frames cannot dominate an otherwise natural video.
+        n_frames = len(probabilities)
+        ai_votes = sum(1 for p in probabilities if p >= 0.5)
+        majority_fraction = ai_votes / n_frames if n_frames > 0 else 0.5
+
+        fused = 0.5 * weighted_avg + 0.5 * majority_fraction
+        return fused
 
     def _generate_explanation(self, probabilities: List[float], final_score: float) -> str:
         """Generate explanation based on frame analysis results."""
