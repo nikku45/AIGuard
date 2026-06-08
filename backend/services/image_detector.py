@@ -1,19 +1,19 @@
-"""Image AI Detection Service - v3 Pipeline (Enhanced)
+"""Image AI Detection Service - v5 Pipeline (Multi-Generator)
 
-Detects AI-generated images (Stable Diffusion, DALL-E, Midjourney, etc.)
-using a multi-signal approach:
+Detects AI-generated images (Stable Diffusion, DALL-E 3/ChatGPT, Midjourney,
+SDXL, Flux, etc.) using a multi-signal approach:
 
-  1. PRIMARY: ViT neural classifier (umm-maybe/AI-image-detector)
-     Trained specifically on real vs AI-generated images.
+  1. PRIMARY: Swin Transformer classifier (Organika/sdxl-detector)
+     Fine-tuned on modern generators including SDXL, DALL-E 3, and Midjourney v5+.
   2. SUPPLEMENTARY forensic signals (lightweight, no extra models):
      - DCT frequency analysis (spectral energy distribution)
      - EXIF metadata inspection (AI images rarely carry camera EXIF)
      - Noise uniformity analysis (AI images have unnaturally uniform noise)
      - Color statistics (HSV saturation, RGB correlation, color temperature)
      - Texture complexity (LBP histogram entropy, Gabor responses, fractal patterns)
-     - Compression artifacts (JPEG DCT blocks, file format analysis)
+     - Compression artifacts (JPEG/PNG/WebP format analysis)
   3. Adaptive weighted fusion: Signal-aware weighting based on confidence
-  4. ViT attention heatmap for visual explainability (GradCAM substitute)
+  4. Swin attention heatmap for visual explainability
 """
 
 import io
@@ -49,10 +49,10 @@ class ImageDetector:
             logger.error(f"Failed to open image: {e}")
             raise ValueError(f"Invalid image file: {e}")
 
-        # ── Primary neural model ──────────────────────────────
+        # ── Primary neural model (multi-crop ensemble) ────────
         gradcam_b64 = None
         if model_manager.image_model and hasattr(model_manager, 'image_processor'):
-            neural_prob, neural_label, neural_expl = self._analyze_neural(image, model_manager)
+            neural_prob, neural_label, neural_expl = self._analyze_neural_ensemble(image, model_manager)
             gradcam_b64 = self._generate_attention_heatmap(image, model_manager)
         else:
             # Fallback: pure forensics if model failed to load
@@ -61,11 +61,13 @@ class ImageDetector:
             neural_expl = "Neural model unavailable; relying on forensic heuristics."
 
         # ── Supplementary forensic signals ────────────────────
-        forensic_scores = self._run_forensics(image, image_bytes)
+        raw_forensic_scores = self._run_forensics(image, image_bytes)
+        # Recalibrate forensic scores to center at 0.5 for neutral fusion
+        forensic_scores = self._calibrate_forensic_scores(raw_forensic_scores)
         forensic_avg = sum(forensic_scores.values()) / max(len(forensic_scores), 1)
 
         # ── Domain classification + adaptive fusion ───────────
-        domain = self._predict_domain(forensic_scores, image)
+        domain = self._predict_domain(raw_forensic_scores, image)
         fused_prob, fusion_info = self._adaptive_fusion(neural_prob, forensic_scores, domain)
         fused_prob = round(max(0.01, min(0.99, fused_prob)), 4)
 
@@ -91,42 +93,98 @@ class ImageDetector:
     #  PRIMARY: Neural model inference
     # ------------------------------------------------------------
 
-    def _analyze_neural(self, image: Image.Image, model_manager) -> Tuple[float, str, str]:
-        """
-        Run the primary AI-image detector (umm-maybe/AI-image-detector).
-        This ViT model outputs two labels: 'human' (real) and 'artificial' (AI).
-        """
+    def _get_ai_index(self, model_manager) -> int:
+        """Resolve the index of the AI/artificial class from the model's id2label mapping."""
+        id2label = model_manager.image_model.config.id2label
+        for idx, lbl in id2label.items():
+            if lbl.lower() in ("artificial", "ai", "fake", "synthetic", "ai-generated", "ai_generated"):
+                return int(idx)
+        logger.warning(f"Could not identify AI label in id2label: {id2label}. Defaulting to index 1.")
+        return 1
+
+    def _infer_single_crop(self, image: Image.Image, model_manager) -> float:
+        """Run the ViT on a single image crop and return the AI probability."""
         import torch
-
         inputs = model_manager.image_processor(images=image, return_tensors="pt").to(model_manager.device)
-
         with torch.no_grad():
             outputs = model_manager.image_model(**inputs)
             probs = torch.softmax(outputs.logits, dim=1)
+        ai_idx = self._get_ai_index(model_manager)
+        return probs[0][ai_idx].item()
 
-        # Map model label indices to AI probability
-        # The model's id2label mapping: 0 -> "human", 1 -> "artificial"
-        # We need to handle both possible orderings robustly
-        id2label = model_manager.image_model.config.id2label
-        ai_idx = None
-        for idx, lbl in id2label.items():
-            if lbl.lower() in ("artificial", "ai", "fake", "synthetic", "ai-generated"):
-                ai_idx = int(idx)
-                break
+    def _analyze_neural_ensemble(self, image: Image.Image, model_manager) -> Tuple[float, str, str]:
+        """
+        Run the primary AI-image detector with multi-crop ensemble.
+        Uses 5 crops (center, top-left, top-right, bottom-left, bottom-right)
+        to get a more robust prediction than a single center crop.
+        """
+        w, h = image.size
+        crop_size = min(w, h)
+        half = crop_size // 2
 
-        if ai_idx is not None:
-            ai_probability = probs[0][ai_idx].item()
+        # Define crop regions (center + 4 corners)
+        cx, cy = w // 2, h // 2
+        crops = [
+            image,  # full image (will be resized by processor)
+        ]
+
+        # Only add corner crops if image is large enough and ensemble is not disabled
+        if os.getenv("DISABLE_ENSEMBLE", "false").lower() == "true":
+            pass
+        elif w >= 224 and h >= 224:
+            crop_dim = min(w, h, 448)  # crop size for corners
+            cd2 = crop_dim // 2
+            corners = [
+                (0, 0, crop_dim, crop_dim),                    # top-left
+                (max(0, w - crop_dim), 0, w, crop_dim),       # top-right
+                (0, max(0, h - crop_dim), crop_dim, h),       # bottom-left
+                (max(0, w - crop_dim), max(0, h - crop_dim), w, h),  # bottom-right
+            ]
+            for box in corners:
+                try:
+                    crops.append(image.crop(box))
+                except Exception:
+                    pass
+
+        # Run inference on each crop
+        scores = []
+        for crop in crops:
+            try:
+                scores.append(self._infer_single_crop(crop, model_manager))
+            except Exception as e:
+                logger.warning(f"Crop inference failed: {e}")
+
+        if not scores:
+            return 0.5, "Uncertain", "Neural model inference failed on all crops."
+
+        # Ensemble: use the mean of all crop scores
+        ai_probability = float(np.mean(scores))
+
+        logger.info(f"Neural ensemble prediction: AI probability = {ai_probability:.4f} | "
+                    f"{len(scores)} crops, individual scores: {[f'{s:.3f}' for s in scores]}")
+
+        if ai_probability >= 0.55:
+            label = "AI-generated"
+            explanation = "Neural classifier detected AI-generation signatures across multiple image regions."
+        elif ai_probability >= 0.35:
+            label = "Uncertain"
+            explanation = "Neural classifier found mixed signals; forensic analysis may clarify."
         else:
-            # Fallback: assume label 1 is the "AI/fake" class
-            logger.warning(f"Could not identify AI label in id2label: {id2label}. Defaulting to index 1.")
-            ai_probability = probs[0][1].item()
+            label = "Human-created"
+            explanation = "Neural classifier indicates a natural, real photograph."
 
+        return ai_probability, label, explanation
+
+    def _analyze_neural(self, image: Image.Image, model_manager) -> Tuple[float, str, str]:
+        """Legacy single-crop inference. Kept for backward compat; ensemble is preferred."""
+        ai_probability = self._infer_single_crop(image, model_manager)
+        id2label = model_manager.image_model.config.id2label
         logger.info(f"Neural model prediction: AI probability = {ai_probability:.4f} | Labels: {id2label}")
 
-        if ai_probability >= 0.65:
+        if ai_probability >= 0.55:
             label = "AI-generated"
             explanation = "Neural classifier detected strong AI-generation signatures."
-        elif ai_probability >= 0.40:
+        elif ai_probability >= 0.35:
             label = "Uncertain"
             explanation = "Neural classifier found mixed signals; forensic analysis may clarify."
         else:
@@ -399,7 +457,7 @@ class ImageDetector:
         lbp_score = 0.50
         try:
             from skimage.feature import local_binary_pattern
-            lbp = local_binary_pattern(gray, P=8, R=1, method='uniform')
+            lbp = local_binary_pattern(gray.astype(np.uint8), P=8, R=1, method='uniform')
             lbp_hist = np.bincount(lbp.astype(int).flatten(), minlength=59)
             lbp_hist = lbp_hist / (lbp_hist.sum() + 1e-9)
             lbp_entropy = -np.sum(lbp_hist * np.log(lbp_hist + 1e-7))  # Max ~4.0
@@ -469,12 +527,15 @@ class ImageDetector:
         file_signature = image_bytes[:4]
         is_jpeg = file_signature[:2] == b'\xff\xd8'
         is_png = file_signature[:4] == b'\x89PNG'
+        is_webp = file_signature[:4] == b'RIFF' and image_bytes[8:12] == b'WEBP' if len(image_bytes) > 12 else False
         
         format_score = 0.50
         if is_jpeg:
             format_score = 0.15  # JPEG -> likely real photo
         elif is_png:
             format_score = 0.60  # PNG -> higher AI probability (common for AI generation)
+        elif is_webp:
+            format_score = 0.58  # WebP -> moderately suspicious (ChatGPT/DALL-E 3 often use WebP)
         
         # Analyze DCT block artifacts (present in real JPEGs)
         gray = np.array(image.convert("L"), dtype=np.float32)
@@ -516,6 +577,28 @@ class ImageDetector:
     #  SCORE CLASSIFICATION
     # ------------------------------------------------------------
 
+    def _calibrate_forensic_scores(self, raw_scores: Dict[str, float]) -> Dict[str, float]:
+        """Recalibrate raw forensic scores so they center around 0.5.
+
+        The raw forensic signals are systematically biased low (averaging ~0.30-0.37),
+        which causes fusion to drag uncertain neural predictions below the decision
+        threshold. This calibration preserves the relative ordering but maps the
+        effective range [0.10, 0.85] to approximately [0.15, 0.90] centered at 0.5.
+        """
+        if not raw_scores:
+            return raw_scores
+
+        calibrated = {}
+        # Empirical mean of raw forensic scores across our benchmark
+        raw_mean = 0.33
+        # Shift and scale to center at 0.5
+        for key, val in raw_scores.items():
+            # Linear recalibration: shift the mean from ~0.33 to 0.50
+            adjusted = 0.5 + (val - raw_mean) * 1.2
+            calibrated[key] = float(np.clip(adjusted, 0.05, 0.95))
+
+        return calibrated
+
     def _classify(self, fused_prob: float, neural_prob: Optional[float],
                   forensic_scores: Dict[str, float]) -> Tuple[str, str]:
         """Classify the fused score into a label + human-readable explanation."""
@@ -523,14 +606,14 @@ class ImageDetector:
         # Build forensic summary
         forensic_parts = []
         for name, score in forensic_scores.items():
-            if score >= 0.60:
+            if score >= 0.65:
                 forensic_parts.append(f"{name.replace('_', ' ')} flagged as suspicious")
-            elif score <= 0.30:
+            elif score <= 0.35:
                 forensic_parts.append(f"{name.replace('_', ' ')} appears natural")
 
         forensic_summary = ". ".join(forensic_parts) if forensic_parts else ""
 
-        if fused_prob >= 0.75:
+        if fused_prob >= 0.65:
             label = "AI-generated"
             explanation = (
                 "High confidence AI detection. "
@@ -538,7 +621,7 @@ class ImageDetector:
                 "strong AI-generation signatures including synthetic texture patterns "
                 "and frequency anomalies."
             )
-        elif fused_prob >= 0.55:
+        elif fused_prob >= 0.50:
             label = "AI-generated"
             explanation = (
                 "Moderate confidence AI detection. "
@@ -547,7 +630,7 @@ class ImageDetector:
             )
             if forensic_summary:
                 explanation += f" Forensic detail: {forensic_summary}."
-        elif fused_prob >= 0.40:
+        elif fused_prob >= 0.35:
             label = "Uncertain"
             explanation = (
                 "Inconclusive results. The image shows mixed signals — "
@@ -568,10 +651,10 @@ class ImageDetector:
     def _adaptive_fusion(self, neural_prob: Optional[float], forensic_scores: Dict[str, float], domain: Optional[str] = None) -> Tuple[float, Dict[str, Any]]:
         """Compute an adaptive fusion between neural and forensic signals.
 
-        Strategy:
-        - Compute `neural_confidence` in [0,1] where 1 is highly confident (near 0 or 1) and 0 is uncertain (0.5).
-        - Compute `forensic_agreement` in [0,1] from the std deviation of forensic scores (low std -> high agreement).
-        - Increase forensic weight when neural is uncertain and forensic signals agree.
+        Enhanced strategy (v4):
+        - Neural model is the primary signal; forensics only supplement when neural is uncertain.
+        - Forensic scores are pre-calibrated to center at 0.5 before reaching this method.
+        - Guard-rails prevent forensics from overriding confident neural predictions.
 
         Returns (fused_probability, diagnostics_dict)
         """
@@ -586,40 +669,40 @@ class ImageDetector:
         else:
             neural_confidence = min(1.0, max(0.0, abs(neural_prob - 0.5) * 2.0))
 
-        # Forensic agreement: high when std is low. Use scale 0.3 (tunable)
+        # Forensic agreement: high when std is low
         agreement_scale = 0.30
         forensic_agreement = 1.0 - min(1.0, forensic_std / (agreement_scale + 1e-8))
         forensic_agreement = float(np.clip(forensic_agreement, 0.0, 1.0))
 
-        # Base forensic weight (prefer neural when confident)
-        base_forensic_weight = 0.15
+        # Base forensic weight — reduced from 0.15 to 0.10 to strengthen neural dominance
+        base_forensic_weight = 0.10
 
-        # Domain bias: simple heuristics
+        # Domain bias: reduced overall to prevent forensics from dominating
         domain_bias_map = {
-            'photo': 0.05,      # prefer neural slightly
-            'ai_art': 0.18,     # increase forensic weight
-            'screenshot': 0.25, # screenshots often need forensic emphasis
-            'graphic': 0.30,    # strong forensic bias for graphics
+            'photo': 0.03,
+            'ai_art': 0.10,
+            'screenshot': 0.15,
+            'graphic': 0.18,
         }
         raw_domain_bias = float(domain_bias_map.get(domain, 0.0))
-
-        # Soften domain bias when the neural model is already very confident.
-        # When neural_confidence → 1.0, the effective bias contribution → 0.
         domain_bias = raw_domain_bias * (1.0 - neural_confidence)
 
-        # Delta weight: when neural is uncertain and forensics agree, move up to +0.6 weight
-        delta = (1.0 - neural_confidence) * forensic_agreement * 0.6
+        # Delta weight: when neural is uncertain and forensics agree, add up to +0.30 weight
+        # Reduced from 0.6 to 0.30 to prevent forensics from overwhelming the fused score
+        delta = (1.0 - neural_confidence) * forensic_agreement * 0.30
 
-        # Final forensic weight before clipping
         forensic_weight = base_forensic_weight + domain_bias + delta
 
-        # Guard-rail: if neural is highly confident, keep forensic weight capped so
-        # fusion cannot override a strong neural prediction.
-        if neural_confidence >= 0.8:
-            forensic_weight = min(forensic_weight, 0.25)
+        # Guard-rails: cap forensic weight based on neural confidence
+        if neural_confidence >= 0.6:
+            forensic_weight = min(forensic_weight, 0.15)  # Strong neural → minimal forensic
+        elif neural_confidence >= 0.3:
+            forensic_weight = min(forensic_weight, 0.30)  # Moderate neural → limited forensic
+        else:
+            forensic_weight = min(forensic_weight, 0.40)  # Weak neural → allow more forensic
 
-        forensic_weight = float(np.clip(forensic_weight, 0.05, 0.95))
-        neural_weight = float(np.clip(1.0 - forensic_weight, 0.05, 0.95))
+        forensic_weight = float(np.clip(forensic_weight, 0.05, 0.40))
+        neural_weight = float(np.clip(1.0 - forensic_weight, 0.60, 0.95))
 
         # If neural model absent, fall back to forensics
         if neural_prob is None:

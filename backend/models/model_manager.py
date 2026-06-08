@@ -105,11 +105,13 @@ class ModelManager:
             logger.warning("Text detection will use fallback heuristic.")
 
         # Load Image Model
-        # Using umm-maybe/AI-image-detector: a ViT model trained specifically to
-        # distinguish AI-generated images (SD, DALL-E, Midjourney) from real photographs.
-        # The old model (prithivMLmods/Deep-Fake-Detector-v2-Model) was a facial deepfake
-        # detector — wrong tool for general AI-image detection.
-        image_model_path = os.getenv("IMAGE_MODEL_PATH", "umm-maybe/AI-image-detector")
+        # Using Organika/sdxl-detector: a Swin Transformer fine-tuned on modern AI generators
+        # (SDXL, DALL-E 3, Midjourney v5+). Replaces umm-maybe/AI-image-detector which was
+        # trained only on SD v1/v2 and couldn't detect ChatGPT/DALL-E 3 images.
+        # Previous models:
+        #   - umm-maybe/AI-image-detector (ViT, SD v1/v2 only — missed DALL-E 3)
+        #   - prithivMLmods/Deep-Fake-Detector-v2-Model (facial deepfake — wrong task)
+        image_model_path = os.getenv("IMAGE_MODEL_PATH", "Organika/sdxl-detector")
         
         try:
             logger.info(f"Loading Image Model: {image_model_path}")

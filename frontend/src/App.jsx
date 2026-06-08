@@ -1,10 +1,11 @@
 import React from 'react';
 import { BrowserRouter as Router, Routes, Route, NavLink } from 'react-router-dom';
-import { ShieldAlert, History, BarChart3, ScanFace } from 'lucide-react';
+import { ShieldAlert, History, BarChart3, ScanFace, FileBarChart } from 'lucide-react';
 import UploadPage from './pages/UploadPage';
 import ResultPage from './pages/ResultPage';
 import HistoryPage from './pages/HistoryPage';
 import EvaluatePage from './pages/EvaluatePage';
+import ReportPage from './pages/ReportPage';
 
 const Navbar = () => {
   return (
@@ -78,6 +79,21 @@ const Navbar = () => {
             <BarChart3 size={16} />
             <span className="hidden sm:inline">Evaluate</span>
           </NavLink>
+
+          <NavLink
+            to="/report"
+            className={({ isActive }) =>
+              `flex items-center gap-2 rounded-xl text-sm font-semibold transition-all ${
+                isActive
+                  ? 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 shadow-inner'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+              }`
+            }
+            style={{ padding: '0.625rem 1rem' }}
+          >
+            <FileBarChart size={16} />
+            <span className="hidden sm:inline">Report</span>
+          </NavLink>
         </div>
       </div>
     </nav>
@@ -106,6 +122,7 @@ function App() {
             <Route path="/result" element={<ResultPage />} />
             <Route path="/history" element={<HistoryPage />} />
             <Route path="/evaluate" element={<EvaluatePage />} />
+            <Route path="/report" element={<ReportPage />} />
           </Routes>
         </main>
 

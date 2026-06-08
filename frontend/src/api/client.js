@@ -35,6 +35,10 @@ export const getMetrics = async () => {
   return client.get('/metrics/summary');
 };
 
+export const getRuntimeMetrics = async () => {
+  return client.get('/metrics/runtime');
+};
+
 export const getHistory = async () => {
   return client.get('/history');
 };

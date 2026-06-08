@@ -34,7 +34,7 @@ class VideoDetector:
     """
 
     # Maximum number of frames to analyze (to prevent excessive processing)
-    MAX_FRAMES = 30
+    MAX_FRAMES = 60
 
     def analyze(self, video_bytes: bytes, filename: str = "video.mp4") -> Tuple[float, str, str, dict]:
         """
@@ -204,7 +204,7 @@ class VideoDetector:
         ai_votes = sum(1 for p in probabilities if p >= 0.5)
         majority_fraction = ai_votes / n_frames if n_frames > 0 else 0.5
 
-        fused = 0.5 * weighted_avg + 0.5 * majority_fraction
+        fused = 0.7 * weighted_avg + 0.3 * majority_fraction
         return fused
 
     def _generate_explanation(self, probabilities: List[float], final_score: float) -> str:

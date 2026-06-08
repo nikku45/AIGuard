@@ -53,18 +53,18 @@ const UploadPage = () => {
   };
 
   return (
-    <div className="page-container-wide">
+    <div className="page-container-wide flex flex-col items-center w-full">
       {/* Hero Section */}
-      <div className="text-center" style={{ marginBottom: '3.5rem' }}>
+      <div className="w-full flex flex-col items-center text-center" style={{ marginBottom: '3.5rem' }}>
         <h1
-          className="font-extrabold gradient-text tracking-tight"
-          style={{ fontSize: 'clamp(2rem, 5vw, 3.5rem)', marginBottom: '1.5rem', lineHeight: 1.15 }}
+          className="font-extrabold gradient-text tracking-tight text-center w-full block"
+          style={{ fontSize: 'clamp(2rem, 5vw, 3.5rem)', marginBottom: '1.5rem', lineHeight: 1.15, textAlign: 'center' }}
         >
           Multimodal AI Content Detection
         </h1>
         <p
-          className="text-slate-400 max-w-3xl mx-auto leading-relaxed"
-          style={{ fontSize: '1.125rem' }}
+          className="text-slate-400 max-w-3xl mx-auto leading-relaxed text-center"
+          style={{ fontSize: '1.125rem', textAlign: 'center' }}
         >
           Verify the authenticity of your content using state-of-the-art{' '}
           <span className="text-indigo-400 font-semibold">DeBERTa-v3-Large</span> and{' '}
@@ -73,7 +73,7 @@ const UploadPage = () => {
       </div>
 
       {/* Mode Toggle */}
-      <div className="glass flex items-center max-w-xl mx-auto" style={{ padding: '6px', marginBottom: '2.5rem' }}>
+      <div className="glass flex items-center justify-center max-w-xl w-full mx-auto" style={{ padding: '6px', marginBottom: '2.5rem' }}>
         <button
           onClick={() => handleModeChange('text')}
           className={`flex-1 rounded-2xl flex items-center justify-center gap-2.5 transition-all ${
@@ -113,7 +113,7 @@ const UploadPage = () => {
       </div>
 
       {/* Main Input Card */}
-      <div className="glass-card shadow-2xl" style={{ padding: 'clamp(2rem, 3vw, 3rem)', minHeight: '380px', display: 'flex', flexDirection: 'column' }}>
+      <div className="glass-card shadow-2xl w-full max-w-6xl" style={{ padding: 'clamp(2rem, 3vw, 3rem)', minHeight: '380px', display: 'flex', flexDirection: 'column' }}>
         {mode === 'text' ? (
           <textarea
             value={inputText}

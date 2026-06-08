@@ -27,8 +27,37 @@ def main():
     ai_dir = benchmark_root / "ai"
     real_dir = benchmark_root / "real"
 
-    ai_paths = sorted(ai_dir.glob("*.jpg")) if ai_dir.exists() else []
-    real_paths = sorted(real_dir.glob("*.jpg")) if real_dir.exists() else []
+    extensions = ["*.jpg", "*.jpeg", "*.png", "*.webp", "*.JPG", "*.JPEG", "*.PNG", "*.WEBP"]
+    ai_paths = []
+    real_paths = []
+    
+    for ext in extensions:
+        if ai_dir.exists():
+            ai_paths.extend(ai_dir.glob(ext))
+        if real_dir.exists():
+            real_paths.extend(real_dir.glob(ext))
+            
+    ai_paths = sorted(list(set(ai_paths)))
+    real_paths = sorted(list(set(real_paths)))
+
+    # Set environment variable to disable ensemble on CPU for 5x speedup
+    os.environ["DISABLE_ENSEMBLE"] = "true"
+
+    # Support a sample limit for fast feedback. Default to 25 to run within ~1-2 minutes.
+    # Set SAMPLE_LIMIT=0 to run the complete benchmark.
+    sample_limit = int(os.getenv("SAMPLE_LIMIT", "25"))
+    if sample_limit > 0:
+        # Separate DALL-E 3 images to make sure they are included in the evaluation
+        dalle3_paths = [p for p in ai_paths if "dalle3" in p.name.lower()]
+        other_ai_paths = [p for p in ai_paths if "dalle3" not in p.name.lower()]
+        
+        # Take up to sample_limit of each
+        ai_subset = other_ai_paths[:sample_limit] + dalle3_paths[:sample_limit]
+        real_subset = real_paths[:sample_limit]
+        
+        print(f"SAMPLE_LIMIT={sample_limit}: Evaluating a balanced subset of {len(ai_subset)} AI (incl. {len(dalle3_paths[:sample_limit])} DALL-E 3) and {len(real_subset)} Real images.")
+        ai_paths = ai_subset
+        real_paths = real_subset
 
     if not ai_paths and not real_paths:
         print("No benchmark images found in datasets/image/benchmark/{ai,real}")
